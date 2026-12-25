@@ -17,8 +17,8 @@ var _root := ProjectSettings.globalize_path("res://").trim_suffix("/")
 
 func _enter_tree() -> void:
 	_toolbar = TOOLBAR.instantiate()
-	_branch = _toolbar.get_node("Branch")
-	_pull = _toolbar.get_node("Pull")
+	_branch = _toolbar.get_node("Row/Branch")
+	_pull = _toolbar.get_node("Row/Pull")
 	_pull.pressed.connect(_start)
 	_branch.item_selected.connect(func(index: int) -> void:
 		EditorInterface.get_editor_settings().set_project_metadata(METADATA_SECTION, METADATA_BRANCH, _branch.get_item_text(index)))

@@ -1,13 +1,35 @@
 [gd_scene format=3]
 
-[node name="GMornGitToolbar" type="HBoxContainer"]
+[sub_resource type="StyleBoxFlat" id="Group"]
+content_margin_left = 4.0
+content_margin_right = 4.0
+bg_color = Color(0.5, 0.5, 0.5, 0.16)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.5, 0.5, 0.5, 0.6)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
 
-[node name="Branch" type="OptionButton" parent="."]
+[node name="GMornGitToolbar" type="PanelContainer"]
+theme_override_styles/panel = SubResource("Group")
+
+[node name="Row" type="HBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="Branch" type="OptionButton" parent="Row"]
 layout_mode = 2
 tooltip_text = "取り込むブランチ"
 flat = true
 
-[node name="Pull" type="Button" parent="."]
+[node name="Separator" type="VSeparator" parent="Row"]
+layout_mode = 2
+
+[node name="Pull" type="Button" parent="Row"]
 layout_mode = 2
 tooltip_text = "選んだブランチの最新を取り込む"
 text = "最新化"
