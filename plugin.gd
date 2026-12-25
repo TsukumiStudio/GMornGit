@@ -25,8 +25,11 @@ func _enter_tree() -> void:
 	_branch = _toolbar.get_node("Row/Branch")
 	_pull = _toolbar.get_node("Row/Pull")
 	_pull.pressed.connect(func() -> void: _start())
+	# 長い名前に合わせて広げると、ツールバーの場所を取りすぎる。
+	_branch.custom_minimum_size.x *= EditorInterface.get_editor_scale()
 	_branch.item_selected.connect(func(index: int) -> void:
-		EditorInterface.get_editor_settings().set_project_metadata(METADATA_SECTION, METADATA_BRANCH, _branch.get_item_text(index)))
+		EditorInterface.get_editor_settings().set_project_metadata(METADATA_SECTION, METADATA_BRANCH, _branch.get_item_text(index))
+		_show_full_name())
 	add_control_to_container(CONTAINER_TOOLBAR, _toolbar)
 	_refresh_branches()
 	_show_last_result.call_deferred()
@@ -61,6 +64,10 @@ func _refresh_branches() -> void:
 		_branch.add_item(name)
 		if name == selected:
 			_branch.select(_branch.item_count - 1)
+	_show_full_name()
+
+func _show_full_name() -> void:
+	_branch.tooltip_text = "取り込むブランチ: " + _branch.get_item_text(_branch.selected)
 
 func _start(confirmed := PackedStringArray()) -> void:
 	if _thread != null:
