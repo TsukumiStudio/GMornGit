@@ -31,39 +31,50 @@ func _run() -> void:
 	var result := GIT.update(work, "main")
 	assert(result.ok and result.changed.is_empty() and result.message.contains("もう最新"), "変化が無いのに更新扱いにした: %s" % [result])
 
-	# 本体とサブモジュールが進み、ぶつからない手元の変更がある。
+	# 本体とサブモジュールが進んだ。手元の変更は、確認を経るまで消さない。
 	_commit(lib, "a.txt", "2")
 	_git(source.path_join("addons/lib"), ["pull", "-q"])
 	_git(source, ["add", "addons/lib"])
 	_commit(source, "game.txt", "2")
-	_write(work.path_join("other.txt"), "手元")
-	result = GIT.update(work, "main")
-	assert(result.ok, result.message)
-	assert(_read(work, "game.txt") == "2" and _head(work) == _head(source), "最新にならない")
-	assert(_read(work, "addons/lib/a.txt") == "2", "サブモジュールが記録の版にならない")
-	assert(_read(work, "other.txt") == "手元", "手元の変更を消した")
-	assert(GIT.needs_restart(result.changed), "アドオンが変わったのに開き直しを勧めない")
-	assert(not GIT.needs_restart(PackedStringArray(["scripts/a.gd"])) and GIT.needs_restart(PackedStringArray(["project.godot"])),
-		"開き直しが要る変更の見分けが違う")
-
-	# 手元の変更とぶつかる。
-	_commit(source, "other.txt", "3")
-	var before := _head(work)
-	result = GIT.update(work, "main")
-	assert(not result.ok and _head(work) == before and _read(work, "other.txt") == "手元", "ぶつかる手元の変更を上書きした")
-	_git(work, ["checkout", "-q", "--", "other.txt"])
-
-	# 作業中のサブモジュールは、親が進んでも触らない。
+	_commit(source, "新しい 素材.txt", "リモート")
 	var sub := work.path_join("addons/lib")
+	_write(work.path_join("other.txt"), "手元")
+	_write(work.path_join("game.txt"), "手元")
+	_git(work, ["add", "game.txt"])
+	_write(sub.path_join("a.txt"), "手元")
+	_write(work.path_join("新しい 素材.txt"), "手元")
+	_write(work.path_join("memo.txt"), "手元")
+	var before := _head(work)
+	result = GIT.update(work, "main", PackedStringArray(), PackedStringArray(["x.tscn（未保存）"]))
+	var expected := PackedStringArray(["addons/lib", "game.txt", "other.txt", "新しい 素材.txt", "x.tscn（未保存）"])
+	assert(not result.ok and result.discard == expected, "破棄する変更の一覧が違う: %s" % [result])
+	assert(GIT.update(work, "main", PackedStringArray(["game.txt", "other.txt"])).discard.size() == 4, "確認していない変更があるのに進めた")
+	assert(_head(work) == before and _read(work, "other.txt") == "手元" and _read(work, "新しい 素材.txt") == "手元"
+		and _read(sub, "a.txt") == "手元", "確認の前に手元の変更を消した")
+	result = GIT.update(work, "main", expected, PackedStringArray(["x.tscn（未保存）"]))
+	assert(result.ok and not result.changed.is_empty(), "破棄して最新にできない: %s" % [result])
+	assert(_head(work) == _head(source) and _read(work, "game.txt") == "2" and _read(work, "other.txt") == "1"
+		and _read(work, "新しい 素材.txt") == "リモート", "手元の変更が残った")
+	assert(_read(sub, "a.txt") == "2", "サブモジュールが記録の版にならない")
+	assert(_read(work, "memo.txt") == "手元", "取り込みに関係ない新しいファイルを消した")
+	assert(GIT.update(work, "main").changed.is_empty(), "最新なのに開き直しが要ると答えた")
+
+	# 新しいコミットが無くても、手元の変更は破棄できる。
+	_write(work.path_join("other.txt"), "手元")
+	result = GIT.update(work, "main", PackedStringArray(["other.txt"]))
+	assert(result.ok and _read(work, "other.txt") == "1" and result.changed == PackedStringArray(["other.txt"]), "最新のときに変更を破棄できない")
+
+	# サブモジュールのコミットは、ブランチに残らないなら置き去りにしない。
 	_commit(sub, "mine.txt", "作業中")
+	_git(sub, ["checkout", "-q", "--detach"])
+	_commit(sub, "mine.txt", "迷子")
 	var mine := _head(sub)
-	_commit(lib, "a.txt", "3")
-	_git(source.path_join("addons/lib"), ["pull", "-q"])
-	_git(source, ["add", "addons/lib"])
 	_commit(source, "game.txt", "3")
 	result = GIT.update(work, "main")
-	assert(result.ok and _head(sub) == mine and result.message.contains("addons/lib"), "作業中のサブモジュールを動かした、または知らせない: %s" % [result])
-	_git(sub, ["checkout", "-q", "--detach", "origin/main"])
+	assert(result.ok and _head(sub) == mine and result.message.contains("addons/lib"), "サブモジュールの迷子のコミットから離れた、または知らせない: %s" % [result])
+	_git(sub, ["checkout", "-q", "-B", "work"])
+	result = GIT.update(work, "main", PackedStringArray(["addons/lib"]))
+	assert(result.ok and _read(sub, "a.txt") == "2" and _git(sub, ["rev-parse", "work"]) == mine, "サブモジュールを記録の版へ戻せない、またはコミットを失った: %s" % [result])
 
 	# ほかのブランチへ切り替えて最新にする。
 	_git(source, ["switch", "-q", "release/x"])
@@ -78,12 +89,15 @@ func _run() -> void:
 	_git(source, ["switch", "-q", "main"])
 	_commit(source, "game.txt", "4")
 	_git(work, ["switch", "-q", "release/x"])
+	_write(work.path_join("other.txt"), "手元")
 	before = _git(work, ["rev-parse", "main"])
-	result = GIT.update(work, "main")
-	assert(not result.ok and _git(work, ["branch", "--show-current"]) == "release/x" and _git(work, ["rev-parse", "main"]) == before,
-		"枝分かれした手元のコミットを動かした: %s" % [result])
+	result = GIT.update(work, "main", PackedStringArray(["other.txt"]))
+	assert(not result.ok and _git(work, ["branch", "--show-current"]) == "release/x" and _git(work, ["rev-parse", "main"]) == before
+		and _read(work, "other.txt") == "手元",
+		"枝分かれして取り込めないのに、手元のコミットか変更を動かした: %s" % [result])
 
 	# どのブランチにも無いコミットを置き去りにしない。
+	_git(work, ["checkout", "-q", "--", "other.txt"])
 	_git(work, ["checkout", "-q", "--detach"])
 	_commit(work, "game.txt", "迷子")
 	before = _head(work)

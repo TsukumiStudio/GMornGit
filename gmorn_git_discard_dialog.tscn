@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[node name="GMornGitDiscardDialog" type="ConfirmationDialog"]
+title = "手元の変更を破棄します"
+size = Vector2i(600, 320)
+ok_button_text = "はい"
+cancel_button_text = "いいえ"
+dialog_text = "手元の変更を破棄します。元には戻せません。
+
+scenes/example.tscn"
+dialog_autowrap = true
