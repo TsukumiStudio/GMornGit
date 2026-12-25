@@ -91,7 +91,7 @@ func _run() -> void:
 	assert(not GIT.update(work, "nothing").ok, "無いブランチを成功扱いした")
 
 	OS.move_to_trash(_base)
-	print("GMORN GIT VERIFY: PASS")
+	print("GMORN GIT TEST: PASS")
 	quit(0)
 
 func _repo(dir: String) -> void:

@@ -32,5 +32,5 @@ fi
 verify_log="$work_dir/verify.log"
 "$godot_bin" --headless --path "$work_dir" --script addons/gmorn_git/verify.gd > "$verify_log" 2>&1 || true
 cat "$verify_log"
-grep -q 'GMORN GIT VERIFY: PASS' "$verify_log"
+grep -q 'GMORN GIT TEST: PASS' "$verify_log"
 ! grep -q 'SCRIPT ERROR:' "$verify_log"
