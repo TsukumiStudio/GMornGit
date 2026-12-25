@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[node name="GMornGitRestartDialog" type="ConfirmationDialog"]
+title = "最新化しました"
+size = Vector2i(480, 160)
+ok_button_text = "開き直す"
+cancel_button_text = "あとで"
+dialog_text = "プロジェクト設定かアドオンが変わりました。
+Editorを開き直すと反映されます。"
+dialog_autowrap = true

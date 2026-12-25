@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[node name="GMornGitToolbar" type="HBoxContainer"]
+
+[node name="Branch" type="OptionButton" parent="."]
+layout_mode = 2
+tooltip_text = "取り込むブランチ"
+flat = true
+
+[node name="Pull" type="Button" parent="."]
+layout_mode = 2
+tooltip_text = "選んだブランチの最新を取り込む"
+text = "最新化"
+flat = true

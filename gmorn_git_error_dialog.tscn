@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[node name="GMornGitErrorDialog" type="AcceptDialog"]
+title = "最新化できませんでした"
+size = Vector2i(600, 240)
+ok_button_text = "閉じる"
+dialog_autowrap = true
