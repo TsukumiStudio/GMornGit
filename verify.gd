@@ -83,6 +83,23 @@ func _run() -> void:
 	result = GIT.update(work, "release/x")
 	assert(result.ok and _git(work, ["branch", "--show-current"]) == "release/x" and _read(work, "game.txt") == "x", "選んだブランチの最新にならない: %s" % [result])
 
+	# 別の作業フォルダ（worktree）で使用中のブランチは、変更を消す前に止める。
+	var tree := _base.path_join("tree")
+	_git(work, ["worktree", "add", "-q", tree, "main"])
+	_write(work.path_join("other.txt"), "手元")
+	before = _head(work)
+	result = GIT.update(work, "main", PackedStringArray(["other.txt"]))
+	assert(not result.ok and result.changed.is_empty() and _head(work) == before and _read(work, "other.txt") == "手元",
+		"使用中で切り替えられないのに、手元の変更を消した: %s" % [result])
+	assert(result.message.contains("別のフォルダで使用中") and result.message.contains("/tree\n") and not result.message.contains("fatal"),
+		"使用中のフォルダが分からない: %s" % [result])
+	DirAccess.rename_absolute(tree, tree + "_moved")
+	result = GIT.update(work, "main", PackedStringArray(["other.txt"]))
+	assert(not result.ok and result.message.contains("見つかりません") and _read(work, "other.txt") == "手元",
+		"使用中のフォルダが無くなったと知らせない: %s" % [result])
+	_git(work, ["worktree", "prune"])
+	_git(work, ["checkout", "-q", "--", "other.txt"])
+
 	# 枝分かれしたブランチへは切り替えもしない。
 	_git(work, ["switch", "-q", "main"])
 	_commit(work, "game.txt", "手元のコミット")

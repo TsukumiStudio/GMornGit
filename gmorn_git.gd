@@ -45,6 +45,13 @@ static func update(root: String, branch: String, confirmed := PackedStringArray(
 	if has_local and not _is_ancestor(root, local_ref, remote_ref) and not _is_ancestor(root, remote_ref, local_ref):
 		return _failed("手元の「%s」に、リモートと枝分かれしたコミットがあります。取り込まずに止めました" % branch)
 
+	# gitは1つのブランチを2つの作業フォルダで同時に開けない。
+	if current != branch:
+		var user := _worktree_using(root, local_ref)
+		if not user.is_empty():
+			var advice := "最新にするには、そちらのフォルダのプロジェクトを開いてください。" if DirAccess.dir_exists_absolute(user) \
+				else "このフォルダは見つかりません。もう使わないなら、git worktree prune で使用中の記録を消せます。"
+			return _failed("「%s」は別のフォルダで使用中です。\n%s\n\n%s" % [branch, user, advice])
 	var in_the_way := _untracked_in_the_way(root, remote_ref)
 	var discard := _local_changes(root) + in_the_way + unsaved
 	for path: String in discard:
@@ -123,6 +130,16 @@ static func _untracked_in_the_way(root: String, remote_ref: String) -> PackedStr
 		if incoming.has(path):
 			result.append(path)
 	return result
+
+## そのブランチを開いている作業フォルダ（worktree）。無ければ空。
+static func _worktree_using(root: String, local_ref: String) -> String:
+	var path := ""
+	for line: String in _git(root, ["worktree", "list", "--porcelain"]).out.split("\n", false):
+		if line.begins_with("worktree "):
+			path = line.trim_prefix("worktree ").strip_edges()
+		elif line.strip_edges() == "branch " + local_ref:
+			return path
+	return ""
 
 static func _is_lost_commit(root: String) -> bool:
 	return _git(root, ["for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/tags"]).out.strip_edges().is_empty()
