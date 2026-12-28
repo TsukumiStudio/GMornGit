@@ -139,14 +139,15 @@ static func update(root: String, branch: String, confirmed := PackedStringArray(
 		else:
 			removed.append(path)
 			removed_changes.append_array(changes.paths)
+	# 外されたサブモジュールのフォルダ自体は利用者の変更ではないので、中に変更があるときだけ、その中身を確認する。
 	var discard := PackedStringArray()
-	for path: String in _local_changes(root) + in_the_way + removed + removed_changes + unsaved:
-		if not kept.has(path) and not discard.has(path):
+	for path: String in _local_changes(root) + in_the_way + removed_changes + unsaved:
+		if not kept.has(path) and not removed.has(path) and not discard.has(path):
 			discard.append(path)
 	for path: String in discard:
 		if not confirmed.has(path):
 			return {"ok": false, "message": "", "changed": PackedStringArray(), "discard": discard}
-	var touched := discard.duplicate()
+	var touched := discard + removed
 	var before: String = _git(root, ["rev-parse", "HEAD"]).out.strip_edges()
 	# 残したまま取り込むと、同じ場所に普通のファイルが入るときにgitが断る。
 	# cleanは記録にあるサブモジュールを消さないので、先に索引から外す。索引は次のresetで戻る。

@@ -159,9 +159,8 @@ func _verify_removed_submodules(lib: String, source: String) -> void:
 	_git(source, ["commit", "-qm", "old"])
 	_git(tidy, ["pull", "-q"])
 	assert(FileAccess.file_exists(addons.path_join("old/a.txt")), "前の版で残った形を作れていない")
+	# 利用者は何も変えていないので、破棄の確認は出さない。
 	var result := GIT.update(tidy, "main")
-	assert(not result.ok and result.discard == PackedStringArray(["addons/old"]) and FileAccess.file_exists(addons.path_join("old/a.txt")), "確認なしに残ったフォルダを消した")
-	result = GIT.update(tidy, "main", result.discard)
 	assert(result.ok and not DirAccess.dir_exists_absolute(addons.path_join("old")) and result.changed == PackedStringArray(["addons/old"])
 		and result.message.contains("消しました: addons/old"), "残っていたフォルダを消さない、または知らせない: %s" % [result])
 	assert(GIT.update(tidy, "main").changed.is_empty(), "消した後も開き直しが要ると答えた")
@@ -182,8 +181,8 @@ func _verify_removed_submodules(lib: String, source: String) -> void:
 	var asked: PackedStringArray = result.discard
 	for path: String in ["addons/dirty/a.txt", "addons/dirty/new.txt", "addons/nest/inner/new.txt"]:
 		assert(asked.has(path), "外されたサブモジュールの中の変更を確認しない: %s が無い %s" % [path, asked])
-	for name: String in ["lost", "nest_lost", "holder"]:
-		assert(not asked.has("addons/" + name), "残すものを破棄の一覧に出した: %s" % [asked])
+	assert(asked == PackedStringArray(["addons/dirty/a.txt", "addons/dirty/new.txt", "addons/nest/inner", "addons/nest/inner/new.txt"]),
+		"手元の変更ではないものを破棄の一覧に混ぜた: %s" % [asked])
 	assert(not result.ok and _read(addons, "dirty/new.txt") == "手元" and FileAccess.file_exists(addons.path_join("clean/a.txt")),
 		"確認の前にフォルダを消した")
 	result = GIT.update(tidy, "main", asked)
@@ -198,6 +197,18 @@ func _verify_removed_submodules(lib: String, source: String) -> void:
 	for path: String in ["mine/a.txt", "lib_tree/a.txt", "plain/memo.txt", "lib/a.txt"]:
 		assert(FileAccess.file_exists(addons.path_join(path)), "関係ないフォルダを消した: " + path)
 	assert(GIT.update(tidy, "main").changed.is_empty(), "残したフォルダのせいで、毎回開き直しが要ると答えた")
+
+	# 取り込みで外されるものも、中に変更が無ければ、別の版を開いていても確認しない。
+	_git(source, ["submodule", "add", "-q", lib, "addons/moved"])
+	_git(source, ["commit", "-qm", "moved"])
+	_git(tidy, ["pull", "-q"])
+	_git(tidy, ["submodule", "update", "-q", "--init", "addons/moved"])
+	_git(addons.path_join("moved"), ["checkout", "-q", "--detach", "HEAD^"])
+	_git(source, ["rm", "-q", "addons/moved"])
+	_git(source, ["commit", "-qm", "unmoved"])
+	result = GIT.update(tidy, "main")
+	assert(result.ok and _head(tidy) == _head(source) and not DirAccess.dir_exists_absolute(addons.path_join("moved"))
+		and result.message.contains("消しました: addons/moved"), "変更が無いのに、外されたサブモジュールの破棄を確認した: %s" % [result])
 
 func _verify_startup(lib: String) -> void:
 	var root := _base.path_join("startup")
