@@ -1,0 +1,21 @@
+[gd_scene format=3]
+
+[node name="SubmoduleSyncDialog" type="ConfirmationDialog"]
+title = "サブモジュールの同期ずれ"
+size = Vector2i(560, 240)
+visible = true
+ok_button_text = "片付ける"
+cancel_button_text = "あとで"
+dialog_autowrap = true
+
+[node name="Body" type="Label" parent="."]
+offset_left = 8.0
+offset_top = 8.0
+offset_right = 552.0
+offset_bottom = 191.0
+text = "リポジトリから外れたサブモジュールの残り:
+  addons/example/
+
+記録より古いサブモジュール:
+  addons/gmorn_example"
+autowrap_mode = 3

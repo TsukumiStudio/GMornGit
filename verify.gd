@@ -12,12 +12,18 @@ func _initialize() -> void:
 func _run() -> void:
 	# サブモジュールをローカルのパスから取るために要る。
 	OS.set_environment("GIT_ALLOW_PROTOCOL", "file")
-	_base = OS.get_temp_dir().path_join("gmorn_git_verify_%d" % Time.get_ticks_usec())
+	_base = ProjectSettings.globalize_path("res://.godot/git_verify_%d" % OS.get_process_id())
 	var lib := _base.path_join("lib")
 	var source := _base.path_join("source")
 	var work := _base.path_join("work")
 	_repo(lib)
 	_commit(lib, "a.txt", "1")
+	if OS.get_cmdline_user_args().has("startup"):
+		_commit(lib, "a.txt", "2")
+		_verify_startup(lib)
+		print("GMORN STARTUP TEST: PASS")
+		quit(0)
+		return
 	_repo(source)
 	_commit(source, "game.txt", "1")
 	_commit(source, "other.txt", "1")
@@ -123,7 +129,6 @@ func _run() -> void:
 
 	_verify_removed_submodules(lib, source)
 
-	OS.move_to_trash(_base)
 	print("GMORN GIT TEST: PASS")
 	quit(0)
 
@@ -155,6 +160,8 @@ func _verify_removed_submodules(lib: String, source: String) -> void:
 	_git(tidy, ["pull", "-q"])
 	assert(FileAccess.file_exists(addons.path_join("old/a.txt")), "前の版で残った形を作れていない")
 	var result := GIT.update(tidy, "main")
+	assert(not result.ok and result.discard == PackedStringArray(["addons/old"]) and FileAccess.file_exists(addons.path_join("old/a.txt")), "確認なしに残ったフォルダを消した")
+	result = GIT.update(tidy, "main", result.discard)
 	assert(result.ok and not DirAccess.dir_exists_absolute(addons.path_join("old")) and result.changed == PackedStringArray(["addons/old"])
 		and result.message.contains("消しました: addons/old"), "残っていたフォルダを消さない、または知らせない: %s" % [result])
 	assert(GIT.update(tidy, "main").changed.is_empty(), "消した後も開き直しが要ると答えた")
@@ -191,6 +198,36 @@ func _verify_removed_submodules(lib: String, source: String) -> void:
 	for path: String in ["mine/a.txt", "lib_tree/a.txt", "plain/memo.txt", "lib/a.txt"]:
 		assert(FileAccess.file_exists(addons.path_join(path)), "関係ないフォルダを消した: " + path)
 	assert(GIT.update(tidy, "main").changed.is_empty(), "残したフォルダのせいで、毎回開き直しが要ると答えた")
+
+func _verify_startup(lib: String) -> void:
+	var root := _base.path_join("startup")
+	_repo(root)
+	for path: String in ["old (lib)", "missing", "dirty", "ahead", "fork", "late", "gone", "unique", "local"]:
+		_git(root, ["submodule", "add", "-q", lib, path])
+	_git(root, ["commit", "-qm", "追加"])
+	_git(root, ["rm", "--cached", "gone", "unique", "local"])
+	_git(root, ["commit", "-qm", "登録を解除"])
+	_git(root, ["clone", "-q", lib, "personal"])
+	_git(root, ["submodule", "deinit", "--", "missing"])
+	for path: String in ["old (lib)", "dirty", "fork", "late"]:
+		_git(root.path_join(path), ["checkout", "-q", "--detach", "HEAD^"])
+	_write(root.path_join("dirty/a.txt"), "編集中")
+	_git(root.path_join("unique"), ["checkout", "-q", "--detach"])
+	for path: String in ["unique", "local", "ahead", "fork"]:
+		_commit(root.path_join(path), "mine.txt", "手元だけ")
+	_git(root.path_join("fork"), ["branch", "side"])
+	var found: Dictionary = GIT.inspect(root)
+	assert(found.stale.keys() == ["gone"], "外されたもの以外か、手元だけのコミットを片付けようとした: %s" % [found])
+	assert(found.behind.keys() == ["late", "missing", "old (lib)"], "古い・未取得だけを選べない: %s" % [found])
+	assert(_read(root, "old (lib)/a.txt") == "1" and _read(root, "gone/a.txt") == "2", "確認前に片付けた")
+	_write(root.path_join("late/new.txt"), "確認後")
+	var errors: PackedStringArray = GIT.sync_confirmed(root, found)
+	assert(errors.is_empty(), "片付けられない: %s" % [errors])
+	assert(not DirAccess.dir_exists_absolute(root.path_join("gone")) and not DirAccess.dir_exists_absolute(root.path_join(".git/modules/gone")), "外れたフォルダか管理領域が残った")
+	assert(_head(root.path_join("old (lib)")) == _head(lib) and _head(root.path_join("missing")) == _head(lib), "記録に合わせられない")
+	assert(_read(root, "dirty/a.txt") == "編集中" and _read(root, "late/a.txt") == "1" and _read(root, "personal/a.txt") == "2", "作業中か個人のフォルダを動かした")
+	for path: String in ["unique", "local", "ahead", "fork"]:
+		assert(_read(root.path_join(path), "mine.txt") == "手元だけ", "手元のコミットを動かした: " + path)
 
 func _repo(dir: String) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
