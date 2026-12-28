@@ -53,15 +53,38 @@ static func update(root: String, branch: String, confirmed := PackedStringArray(
 				else "このフォルダは見つかりません。もう使わないなら、git worktree prune で使用中の記録を消せます。"
 			return _failed("「%s」は別のフォルダで使用中です。\n%s\n\n%s" % [branch, user, advice])
 	var in_the_way := _untracked_in_the_way(root, remote_ref)
-	var discard := _local_changes(root) + in_the_way + unsaved
+	var target := local_ref if has_local and _is_ancestor(root, remote_ref, local_ref) else remote_ref
+	var removed := PackedStringArray()
+	var kept := PackedStringArray()
+	var removed_changes := PackedStringArray()
+	for path: String in _removed_submodules(root, target):
+		var changes := _changes_inside(root, path)
+		if changes.precious:
+			kept.append(path)
+		else:
+			removed.append(path)
+			removed_changes.append_array(changes.paths)
+	var discard := PackedStringArray()
+	for path: String in _local_changes(root) + in_the_way + removed_changes + unsaved:
+		if not kept.has(path):
+			discard.append(path)
 	for path: String in discard:
 		if not confirmed.has(path):
 			return {"ok": false, "message": "", "changed": PackedStringArray(), "discard": discard}
 	var touched := discard.duplicate()
 	var before: String = _git(root, ["rev-parse", "HEAD"]).out.strip_edges()
+	# 残したまま取り込むと、同じ場所に普通のファイルが入るときにgitが断る。
+	# cleanは記録にあるサブモジュールを消さないので、先に索引から外す。索引は次のresetで戻る。
+	var tidied := {"code": 0}
+	if not removed.is_empty():
+		touched.append_array(removed)
+		_git(root, PackedStringArray(["--literal-pathspecs", "rm", "--cached", "--force", "--quiet", "--ignore-unmatch", "--"]) + removed)
+		tidied = _git(root, PackedStringArray(["--literal-pathspecs", "clean", "-ffdx", "--quiet", "--"]) + removed)
 	var reset := _git(root, ["reset", "--hard", "--quiet"])
 	if reset.code != 0:
 		return _failed("手元の変更を破棄できませんでした", reset, touched)
+	if tidied.code != 0:
+		return _failed("外されたサブモジュールのフォルダを消せませんでした", tidied, touched)
 	if not in_the_way.is_empty():
 		var cleaned := _git(root, PackedStringArray(["--literal-pathspecs", "clean", "--force", "--quiet", "--"]) + in_the_way)
 		if cleaned.code != 0:
@@ -96,6 +119,10 @@ static func update(root: String, branch: String, confirmed := PackedStringArray(
 	var message := "「%s」はもう最新です" % branch if touched.is_empty() else "「%s」を最新にしました" % branch
 	if not left.is_empty():
 		message += "\nどのブランチにも無いコミットがあるサブモジュールはそのままです: " + ", ".join(left)
+	if not removed.is_empty():
+		message += "\n外されたサブモジュールのフォルダを消しました: " + ", ".join(removed)
+	if not kept.is_empty():
+		message += "\n外されたサブモジュールですが、ほかに無いコミットか別のリポジトリが中にあるので残しました: " + ", ".join(kept)
 	return {"ok": true, "message": message, "changed": touched, "discard": PackedStringArray()}
 
 static func _failed(message: String, result := {}, changed := PackedStringArray()) -> Dictionary:
@@ -129,6 +156,55 @@ static func _untracked_in_the_way(root: String, remote_ref: String) -> PackedStr
 	for path: String in untracked:
 		if incoming.has(path):
 			result.append(path)
+	return result
+
+## `target` の記録に無いのに、フォルダが残っているサブモジュール。前の最新化で残ったものも含む。
+static func _removed_submodules(root: String, target: String) -> PackedStringArray:
+	var recorded := _gitlinks(root, ["ls-tree", "-r", target])
+	var candidates := _gitlinks(root, ["ls-files", "--stage"])
+	# 中にリポジトリがある未追跡のフォルダは、末尾に / が付いて1行で出る。
+	for path: String in _git(root, ["ls-files", "--others", "--exclude-standard"]).out.split("\n", false):
+		if path.ends_with("/"):
+			candidates.append(path.trim_suffix("/"))
+	var result := PackedStringArray()
+	for path: String in candidates:
+		if not recorded.has(path) and _is_own_submodule(root, path):
+			result.append(path)
+	return result
+
+## 利用者が自分でcloneしたものや、サブモジュールから作った別の作業フォルダ（worktree）と見分ける。
+static func _is_own_submodule(root: String, path: String) -> bool:
+	var dirs: PackedStringArray = _git(root.path_join(path),
+		["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]).out.split("\n", false)
+	var git_dir: String = _git(root, ["rev-parse", "--path-format=absolute", "--git-dir"]).out.strip_edges()
+	return dirs.size() == 3 and dirs[0] == root.path_join(path) and dirs[1] == dirs[2] and dirs[1].begins_with(git_dir + "/modules/")
+
+## サブモジュールのフォルダごと消すと失われるもの。`paths` は確認すれば消してよい変更と新しいファイル。
+## `precious` なら、確認しても消してはいけないコミットかリポジトリが中にある。
+static func _changes_inside(root: String, path: String) -> Dictionary:
+	var dir := root.path_join(path)
+	var result := {"precious": _is_lost_commit(dir), "paths": PackedStringArray()}
+	# 除外設定のファイルも一緒に消えるので、一覧に出す。
+	for file: String in _changed_paths(dir) + _git(dir, ["ls-files", "--others"]).out.split("\n", false):
+		if file.ends_with("/"):
+			result.precious = true
+		result.paths.append(path.path_join(file))
+	for nested: String in _gitlinks(dir, ["ls-files", "--stage"]):
+		if _is_own_submodule(dir, nested):
+			var inside := _changes_inside(dir, nested)
+			result.precious = result.precious or inside.precious
+			for file: String in inside.paths:
+				result.paths.append(path.path_join(file))
+		elif FileAccess.file_exists(dir.path_join(nested).path_join(".git")) or DirAccess.dir_exists_absolute(dir.path_join(nested).path_join(".git")):
+			result.precious = true
+	return result
+
+## `args` の一覧のうち、サブモジュールとして記録されたパス。
+static func _gitlinks(root: String, args: PackedStringArray) -> PackedStringArray:
+	var result := PackedStringArray()
+	for line: String in _git(root, args).out.split("\n", false):
+		if line.begins_with("160000 "):
+			result.append(line.get_slice("\t", 1))
 	return result
 
 ## そのブランチを開いている作業フォルダ（worktree）。無ければ空。

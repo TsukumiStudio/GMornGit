@@ -121,9 +121,76 @@ func _run() -> void:
 	assert(not GIT.update(work, "release/x").ok and _head(work) == before, "ブランチに無いコミットから離れた")
 	assert(not GIT.update(work, "nothing").ok, "無いブランチを成功扱いした")
 
+	_verify_removed_submodules(lib, source)
+
 	OS.move_to_trash(_base)
 	print("GMORN GIT TEST: PASS")
 	quit(0)
+
+## リモートで外されたサブモジュールは、フォルダも残さない。
+func _verify_removed_submodules(lib: String, source: String) -> void:
+	var tidy := _base.path_join("tidy")
+	var addons := tidy.path_join("addons")
+	var outer := _base.path_join("outer")
+	_repo(outer)
+	_commit(outer, "b.txt", "1")
+	_git(outer, ["submodule", "add", "-q", lib, "inner"])
+	_git(outer, ["commit", "-qm", "inner"])
+	for name: String in ["old", "clean", "dirty", "lost", "holder", "vendor"]:
+		_git(source, ["submodule", "add", "-q", lib, "addons/" + name])
+	for name: String in ["nest", "nest_lost"]:
+		_git(source, ["submodule", "add", "-q", outer, "addons/" + name])
+	_git(source, ["commit", "-qm", "addons"])
+	_git(_base, ["clone", "-q", "--recurse-submodules", source, tidy])
+
+	# 似ているが、外されたサブモジュールではないもの。
+	_git(addons, ["clone", "-q", lib, "mine"])
+	_git(addons.path_join("lib"), ["worktree", "add", "-q", "../lib_tree"])
+	DirAccess.make_dir_absolute(addons.path_join("plain"))
+	_write(addons.path_join("plain/memo.txt"), "手元")
+
+	# 前の版の最新化で残ったフォルダも、もう最新のときに消す。
+	_git(source, ["rm", "-q", "addons/old"])
+	_git(source, ["commit", "-qm", "old"])
+	_git(tidy, ["pull", "-q"])
+	assert(FileAccess.file_exists(addons.path_join("old/a.txt")), "前の版で残った形を作れていない")
+	var result := GIT.update(tidy, "main")
+	assert(result.ok and not DirAccess.dir_exists_absolute(addons.path_join("old")) and result.changed == PackedStringArray(["addons/old"])
+		and result.message.contains("消しました: addons/old"), "残っていたフォルダを消さない、または知らせない: %s" % [result])
+	assert(GIT.update(tidy, "main").changed.is_empty(), "消した後も開き直しが要ると答えた")
+
+	# 中の変更は確認してから消す。取り戻せないコミットと別のリポジトリは消さない。
+	_write(addons.path_join("dirty/a.txt"), "手元")
+	_write(addons.path_join("dirty/new.txt"), "手元")
+	_write(addons.path_join("nest/inner/new.txt"), "手元")
+	for path: String in ["lost", "nest_lost/inner"]:
+		_git(addons.path_join(path), ["checkout", "-q", "--detach"])
+		_commit(addons.path_join(path), "mine.txt", "迷子")
+	_git(addons.path_join("holder"), ["clone", "-q", lib, "mine"])
+	for name: String in ["clean", "dirty", "lost", "holder", "vendor", "nest", "nest_lost"]:
+		_git(source, ["rm", "-q", "addons/" + name])
+	DirAccess.make_dir_recursive_absolute(source.path_join("addons/vendor"))
+	_commit(source, "addons/vendor/a.txt", "直接")
+	result = GIT.update(tidy, "main")
+	var asked: PackedStringArray = result.discard
+	for path: String in ["addons/dirty/a.txt", "addons/dirty/new.txt", "addons/nest/inner/new.txt"]:
+		assert(asked.has(path), "外されたサブモジュールの中の変更を確認しない: %s が無い %s" % [path, asked])
+	for name: String in ["lost", "nest_lost", "holder"]:
+		assert(not asked.has("addons/" + name), "残すものを破棄の一覧に出した: %s" % [asked])
+	assert(not result.ok and _read(addons, "dirty/new.txt") == "手元" and FileAccess.file_exists(addons.path_join("clean/a.txt")),
+		"確認の前にフォルダを消した")
+	result = GIT.update(tidy, "main", asked)
+	assert(result.ok and _head(tidy) == _head(source), "サブモジュールが外された版を取り込めない: %s" % [result])
+	for name: String in ["clean", "dirty", "nest"]:
+		assert(not DirAccess.dir_exists_absolute(addons.path_join(name)), "外されたサブモジュールが残った: " + name)
+	assert(_read(addons, "vendor/a.txt") == "直接", "サブモジュールの場所に入ったファイルを取り込めない")
+	for path: String in ["lost/mine.txt", "nest_lost/inner/mine.txt", "holder/mine/a.txt"]:
+		assert(FileAccess.file_exists(addons.path_join(path)), "取り戻せないものを消した: " + path)
+	for name: String in ["lost", "nest_lost", "holder"]:
+		assert(result.message.get_slice("残しました: ", 1).contains("addons/" + name), "残したことを知らせない: %s" % [result])
+	for path: String in ["mine/a.txt", "lib_tree/a.txt", "plain/memo.txt", "lib/a.txt"]:
+		assert(FileAccess.file_exists(addons.path_join(path)), "関係ないフォルダを消した: " + path)
+	assert(GIT.update(tidy, "main").changed.is_empty(), "残したフォルダのせいで、毎回開き直しが要ると答えた")
 
 func _repo(dir: String) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
